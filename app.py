@@ -4,7 +4,11 @@ import numpy as np
 import streamlit as st
 from PIL import Image
 
+import importlib
+
 import enhancer as E
+
+E = importlib.reload(E)  # usa siempre la última versión de enhancer.py
 
 st.set_page_config(page_title="Mejorador de fotos 4K / 8K", page_icon="📸", layout="wide")
 
