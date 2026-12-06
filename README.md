@@ -48,3 +48,12 @@ Puedes copiar cualquier modelo `.pth` o `.safetensors` compatible con spandrel e
 - Escala GIF animados de x2 a x4 o hasta 1920 px, con IA, en modo clásico o en modo **Pixel art** (mantiene los bordes nítidos).
 - Respeta la transparencia, la duración de cada fotograma y el bucle. Los fotogramas repetidos se procesan una sola vez.
 - Formatos de salida: GIF (256 colores con difuminado), **WebP animado** (millones de colores, recomendado), APNG sin pérdida o MP4 para redes sociales.
+
+## Trabajos en segundo plano
+
+Cada foto, video o GIF se procesa **en el servidor**, aparte de tu conexión. Si el celular se bloquea, se apaga o cierras la app, el trabajo sigue:
+
+- La dirección de la página guarda tu trabajo (`?foto=…`, `?video=…`, `?gif=…`). Al volver a abrirla, ves el progreso o el resultado.
+- En la barra lateral, **Mis trabajos** muestra los últimos. Cada trabajo tiene un **código de 8 caracteres** que puedes pegar para recuperarlo desde cualquier dispositivo.
+- Si el servidor se reinicia, los trabajos pendientes se retoman solos.
+- Los resultados se guardan 24 h.

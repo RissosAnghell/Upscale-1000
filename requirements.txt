@@ -1,4 +1,4 @@
-streamlit>=1.36
+streamlit>=1.40   # necesario para el progreso en vivo (st.fragment)
 numpy
 opencv-python-headless
 Pillow
