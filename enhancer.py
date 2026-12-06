@@ -283,7 +283,7 @@ def _ai_pass(desc, half: bool, device: str, rgb: np.ndarray, tile: int, pad: int
                 t = t.half()
             with torch.inference_mode():
                 r = desc(t)
-            r = r.float().clamp_(0, 1).squeeze(0).permute(1, 2, 0).cpu().numpy()
+                r = r.float().clamp(0, 1).squeeze(0).permute(1, 2, 0).cpu().numpy()
             oy, ox = (y0 - py0) * scale, (x0 - px0) * scale
             out[y0 * scale:y1 * scale, x0 * scale:x1 * scale] = \
                 r[oy:oy + (y1 - y0) * scale, ox:ox + (x1 - x0) * scale]
