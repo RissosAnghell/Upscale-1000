@@ -264,6 +264,25 @@ def classic_upscale(rgb: np.ndarray, size: tuple[int, int], progress: ProgressCB
     return resize_lanczos(out, size)
 
 
+def _run_model(desc, t):
+    """Ejecuta la red directamente (sin el __call__ de spandrel, que usa inference_mode)
+    con padding a múltiplo de 8 y devuelve un array NumPy HxWx3 normal."""
+    import torch
+    import torch.nn.functional as F
+
+    _, _, h, w = t.shape
+    ph, pw = (-h) % 8, (-w) % 8
+    with torch.no_grad():
+        x = t.detach().clone()
+        if ph or pw:
+            mode = "reflect" if (h > ph and w > pw) else "replicate"
+            x = F.pad(x, (0, pw, 0, ph), mode=mode)
+        y = desc.model(x)
+        s = desc.scale
+        y = y[:, :, : h * s, : w * s]
+        return y.float().clamp(0, 1)[0].permute(1, 2, 0).cpu().numpy().copy()
+
+
 def _ai_pass(desc, half: bool, device: str, rgb: np.ndarray, tile: int, pad: int,
              progress: ProgressCB, p0: float, p1: float, label: str) -> np.ndarray:
     import torch
@@ -283,10 +302,7 @@ def _ai_pass(desc, half: bool, device: str, rgb: np.ndarray, tile: int, pad: int
             t = torch.from_numpy(patch).permute(2, 0, 1).unsqueeze(0).to(device)
             if half:
                 t = t.half()
-            # no_grad en vez de inference_mode: evita los "inference tensors" que daban error
-            with torch.no_grad():
-                r = desc(t)  # spandrel ajusta el padding que necesita cada modelo
-                r = r.detach().float().clamp(0, 1)[0].permute(1, 2, 0).contiguous().cpu().numpy().copy()
+            r = _run_model(desc, t)
             oy, ox = (y0 - py0) * scale, (x0 - px0) * scale
             out[y0 * scale:y1 * scale, x0 * scale:x1 * scale] = \
                 r[oy:oy + (y1 - y0) * scale, ox:ox + (x1 - x0) * scale]
