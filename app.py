@@ -6,6 +6,7 @@ import time
 import streamlit as st
 
 import enhancer as E
+import genvideo as GV
 import gif as G
 import jobs as J          # NO se recarga: mantiene la cola de trabajos del servidor
 import pipelines as P
@@ -14,6 +15,7 @@ import video as V
 E = importlib.reload(E)   # usa siempre la última versión de los módulos de procesado
 V = importlib.reload(V)
 G = importlib.reload(G)
+GV = importlib.reload(GV)
 P = importlib.reload(P)
 
 st.set_page_config(page_title="Mejorador de fotos y video 4K / 8K", page_icon="📸", layout="wide")
@@ -29,7 +31,7 @@ st.caption("Los trabajos corren en el servidor: puedes bloquear el celular o cer
            "y al volver verás el progreso o el resultado listo.")
 
 HAS_AI = E.torch_available()
-KIND_ICON = {"foto": "📸", "video": "🎬", "gif": "🎞️"}
+KIND_ICON = {"foto": "📸", "video": "🎬", "gif": "🎞️", "vgif": "🔁", "genvideo": "🪄"}
 
 # ================================================================ barra lateral
 with st.sidebar:
@@ -162,7 +164,27 @@ def show_anim(container, jid: str, r: dict):
         container.info("Archivo demasiado grande para la vista previa: descárgalo para verlo.")
 
 
-tab_foto, tab_video, tab_gif = st.tabs(["📸 Foto", "🎬 Video", "🎞️ GIF"])
+def probe_upload(up):
+    """Lee la info de un video subido (una vez por archivo)."""
+    import os
+    import tempfile
+
+    pk = f"probe_{up.name}_{up.size}"
+    if pk not in st.session_state:
+        tmp = os.path.join(tempfile.mkdtemp(), "probe" + os.path.splitext(up.name)[1])
+        with open(tmp, "wb") as f:
+            f.write(up.getbuffer())
+        try:
+            st.session_state[pk] = V.probe(tmp)
+        except Exception as ex:
+            st.session_state[pk] = ex
+        finally:
+            os.remove(tmp)
+    return st.session_state[pk]
+
+
+tab_foto, tab_video, tab_gif, tab_vgif, tab_gen = st.tabs(
+    ["📸 Foto", "🎬 Video", "🎞️ GIF", "🔁 Video a GIF", "🪄 Foto a Video IA"])
 
 # ================================================================ FOTO
 with tab_foto:
@@ -358,3 +380,172 @@ with tab_video:
                                              codec=v_codec, rate_mode=rate_mode, crf=v_crf, mbps=v_mbps,
                                              preset=v_preset, limit=v_limit, secs=float(secs)),
                                vup.name, bytes(vup.getbuffer()))
+
+# ================================================================ VIDEO -> GIF
+with tab_vgif:
+    def vgif_result(jid, r):
+        show_anim(st, jid, r)
+        st.caption(f"{r['W']}×{r['H']} · {r['ext'].upper()}")
+        download(jid, r, f"Descargar {r['ext'].upper()}")
+
+    if not job_panel("vgif", vgif_result):
+        if not V.ffmpeg_exe():
+            st.error("FFmpeg no está instalado (packages.txt).")
+        else:
+            gA, gB, gC = st.columns(3)
+            with gA:
+                st.markdown("**Calidad**")
+                q_opt = st.radio("Tipo de salida", [
+                    "GIF · máxima calidad (256 colores propios por fotograma)",
+                    "GIF · equilibrado (más liviano)",
+                    "WebP animado · SIN pérdida (calidad real del video)",
+                    "WebP animado · alta calidad (liviano)"], key="vg_q",
+                    help="El GIF tiene un límite de 256 colores por fotograma: con paleta propia por "
+                         "fotograma y difuminado es lo máximo que permite. WebP animado no tiene ese límite "
+                         "y se ve en WhatsApp, Telegram, Discord y navegadores.")
+                vg_fmt = "WebP" if q_opt.startswith("WebP") else "GIF"
+                vg_quality = "max" if ("máxima" in q_opt or "SIN" in q_opt) else "balanced"
+                vg_dither = st.selectbox("Difuminado (GIF)", ["sierra2_4a", "floyd_steinberg", "bayer", "none"],
+                                         key="vg_d", disabled=vg_fmt != "GIF",
+                                         help="sierra2_4a: degradados suaves. bayer: patrón fijo, archivos más livianos. "
+                                              "none: colores planos (dibujos/animación).")
+            with gB:
+                st.markdown("**Tamaño y fluidez**")
+                vg_w = st.select_slider("Ancho (px)", [320, 480, 640, 720, 800, 960, 1080, 1280, 1920, 0], 0,
+                                        format_func=lambda x: "Original" if x == 0 else f"{x}", key="vg_w")
+                vg_fps = st.select_slider("Fotogramas por segundo", [10, 12, 15, 20, 25, 33, 50], 25, key="vg_fps",
+                                          help="50 es el máximo real de un GIF. 25 se ve fluido y pesa la mitad.")
+                vg_sh = st.slider("Nitidez", 0.0, 1.5, 0.0, 0.1, key="vg_sh")
+                vg_loop = st.checkbox("Repetir en bucle", True, key="vg_loop")
+            vup2 = st.file_uploader("Sube tu video", type=["mp4", "mov", "m4v", "mkv", "avi", "webm"], key="vgup")
+            if vup2:
+                info = probe_upload(vup2)
+                if isinstance(info, Exception):
+                    st.error(f"No pude leer el video: {info}")
+                else:
+                    with gC:
+                        st.markdown("**Tramo**")
+                        dur_total = max(info.duration, 0.1)
+                        rng = st.slider("Desde / hasta (s)", 0.0, float(round(dur_total, 1)),
+                                        (0.0, float(min(round(dur_total, 1), 6.0))), 0.1, key="vg_rng")
+                    start, length = rng[0], max(0.1, rng[1] - rng[0])
+                    w_out = min(vg_w or info.width, info.width)
+                    h_out = int(info.height * w_out / info.width)
+                    m1, m2, m3, m4 = st.columns(4)
+                    m1.metric("Video", f"{info.width}×{info.height}", f"{info.fps:.0f} fps", delta_color="off")
+                    m2.metric("Salida", f"{w_out}×{h_out}", f"{vg_fps} fps", delta_color="off")
+                    m3.metric("Duración", f"{length:.1f} s", f"{int(length * vg_fps)} fotogramas", delta_color="off")
+                    m4.metric("Peso estimado", V.estimate_gif_mb(w_out, h_out, vg_fps, length, vg_fmt, vg_quality))
+                    if vg_fmt == "GIF" and w_out * h_out * vg_fps * length > 400e6:
+                        st.warning("GIF muy grande: muchos sitios limitan el tamaño. Baja el ancho, los fps o "
+                                   "acorta el tramo, o usa WebP.")
+                    if st.button("🔁 Convertir", type="primary", use_container_width=True):
+                        submit("vgif", dict(start=start, duration=length, fps=vg_fps, width=vg_w,
+                                            quality=vg_quality, dither=vg_dither, fmt=vg_fmt, loop=vg_loop,
+                                            sharpen=vg_sh), vup2.name, bytes(vup2.getbuffer()))
+
+# ================================================================ FOTO -> VIDEO IA
+@st.cache_data(ttl=3600, show_spinner=False)
+def model_schema(slug: str, token: str):
+    return GV.fetch_model(slug, token)
+
+
+def field_widget(f: dict, prefix: str):
+    k, label, hlp, d = f"{prefix}_{f['key']}", f["title"], (f["desc"] or None), f["default"]
+    if f["kind"] == "enum":
+        opts = f["enum"]
+        return st.selectbox(label, opts, opts.index(d) if d in opts else 0, key=k, help=hlp)
+    if f["kind"] == "bool":
+        return st.checkbox(label, bool(d), key=k, help=hlp)
+    if f["kind"] == "int" and f["min"] is not None and f["max"] is not None and f["max"] - f["min"] <= 300:
+        return st.slider(label, int(f["min"]), int(f["max"]), int(d if d is not None else f["min"]), key=k, help=hlp)
+    if f["kind"] in ("int", "float"):
+        txt = st.text_input(label, "" if d is None else str(d), key=k, help=hlp,
+                            placeholder="vacío = valor por defecto")
+        try:
+            return (int if f["kind"] == "int" else float)(txt) if txt.strip() else None
+        except ValueError:
+            st.caption("⚠️ número no válido, se ignora")
+            return None
+    return st.text_input(label, d or "", key=k, help=hlp) or None
+
+
+with tab_gen:
+    def gen_result(jid, r):
+        st.video(J.job_path(jid, r["file"]))
+        st.caption(f"Modelo: `{r.get('slug', '')}` · {r['W']}×{r['H']}")
+        if r.get("prompt"):
+            st.caption(f"Descripción: {r['prompt']}")
+        download(jid, r, "Descargar MP4")
+
+    if not job_panel("genvideo", gen_result):
+        st.markdown("Sube una foto, describe lo que quieres que pase y la IA crea el video. "
+                    "Se genera en **Replicate** (servicio de pago por video, con modelos como Kling, Veo, "
+                    "Seedance, Wan y Hailuo).")
+        server_token = GV.get_token()
+        if server_token:
+            token = server_token
+            st.caption("🔑 Clave de Replicate configurada en el servidor.")
+        else:
+            token = st.text_input("Clave de API de Replicate", type="password", key="rep_tok",
+                                  placeholder="r8_…",
+                                  help="Créala en replicate.com/account/api-tokens. Para no escribirla siempre, "
+                                       "agrégala en Streamlit Cloud → Settings → Secrets como "
+                                       "REPLICATE_API_TOKEN = \"r8_...\"")
+        c1, c2 = st.columns([2, 1])
+        with c1:
+            choice = st.selectbox("Modelo de IA", list(GV.SUGGESTED) + ["Otro (escribir nombre)"],
+                                  format_func=lambda x: f"{GV.SUGGESTED[x]}  ·  {x}" if x in GV.SUGGESTED else x,
+                                  key="gen_model")
+            slug = st.text_input("Nombre del modelo (dueño/modelo)", key="gen_custom",
+                                 placeholder="ej: luma/ray-3.2").strip() if choice.startswith("Otro") else choice
+        with c2:
+            upscale = st.selectbox("Escalar resultado", [0, 1920, 3840], key="gen_up",
+                                   format_func=lambda x: {0: "No (tamaño del modelo)", 1920: "a 1080p",
+                                                          3840: "a 4K"}[x],
+                                   help="Escalado rápido con FFmpeg al terminar. Para máxima calidad, pasa "
+                                        "luego el video por la pestaña 🎬 Video con IA.")
+
+        schema = None
+        if token and slug and "/" in slug:
+            try:
+                with st.spinner("Leyendo opciones del modelo…"):
+                    schema = model_schema(slug, token)
+            except Exception as ex:
+                st.error(str(ex))
+        elif not token:
+            st.info("Escribe tu clave de Replicate para ver las opciones del modelo.")
+
+        if schema:
+            if not schema["image_key"]:
+                st.error("Este modelo no acepta una foto de entrada (es solo texto a video). Elige otro.")
+            else:
+                st.caption(f"[Ver modelo y precio en Replicate]({schema['url']}) · {schema['description'][:160]}")
+                pic = st.file_uploader("📷 Tu foto", type=["jpg", "jpeg", "png", "webp", "heic", "heif"], key="gen_img")
+                prompt = st.text_area("✍️ ¿Qué quieres que pase en el video?", key="gen_prompt", height=110,
+                                      placeholder="Ej: la mujer se da vuelta, sonríe a la cámara y el viento mueve su "
+                                                  "cabello; la cámara se acerca lentamente")
+                quick = st.pills("Ideas rápidas (se añaden a tu descripción)", list(GV.QUICK),
+                                 selection_mode="multi", key="gen_quick")
+                full_prompt = ", ".join([prompt.strip()] * bool(prompt.strip()) + [GV.QUICK[q] for q in quick or []])
+
+                inputs = {}
+                if schema["fields"]:
+                    with st.expander("⚙️ Opciones del modelo (duración, resolución, audio…)", expanded=True):
+                        cols = st.columns(3)
+                        for i, f in enumerate(schema["fields"]):
+                            with cols[i % 3]:
+                                v = field_widget(f, slug.replace("/", "_"))
+                            if v is not None and (v != f["default"] or f["required"]):
+                                inputs[f["key"]] = v
+                if pic:
+                    st.image(pic, width=320)
+                    can = bool(full_prompt) or not schema["has_prompt"]
+                    if not can:
+                        st.caption("Escribe una descripción para crear el video.")
+                    if st.button("🪄 Crear video", type="primary", use_container_width=True, disabled=not can):
+                        submit("genvideo", dict(slug=slug, version=schema.get("version"),
+                                                image_key=schema["image_key"], prompt=full_prompt,
+                                                inputs=inputs, upscale=upscale,
+                                                token="" if server_token else token),
+                               pic.name, pic.getvalue())

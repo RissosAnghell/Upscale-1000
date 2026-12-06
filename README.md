@@ -57,3 +57,20 @@ Cada foto, video o GIF se procesa **en el servidor**, aparte de tu conexión. Si
 - En la barra lateral, **Mis trabajos** muestra los últimos. Cada trabajo tiene un **código de 8 caracteres** que puedes pegar para recuperarlo desde cualquier dispositivo.
 - Si el servidor se reinicia, los trabajos pendientes se retoman solos.
 - Los resultados se guardan 24 h.
+
+## Video a GIF (pestaña 🔁)
+
+- **GIF máxima calidad**: cada fotograma lleva su propia paleta de 256 colores (lo máximo que permite el formato GIF), con difuminado ajustable.
+- **GIF equilibrado**: una sola paleta optimizada para todo el clip, así el archivo pesa menos.
+- **WebP animado sin pérdida**: conserva la calidad real del video, sin el límite de 256 colores. Se ve en WhatsApp, Telegram, Discord y navegadores.
+- Puedes elegir el tramo (desde/hasta), el ancho, los fps (hasta 50), la nitidez y si se repite en bucle.
+
+## Foto a Video IA (pestaña 🪄)
+
+Subes una foto, escribes lo que quieres que pase y la IA genera el video.
+
+- Usa **Replicate** (pago por video): Kling 4, Veo 3.1, Seedance 2, Wan, Hailuo, Gemini Omni, etc. También puedes escribir cualquier otro modelo con el formato `dueño/modelo`.
+- La app lee las opciones de cada modelo (duración, resolución, audio, etc.) y arma el formulario automáticamente.
+- Clave: créala en replicate.com/account/api-tokens y ponla en **Settings → Secrets** como en `.streamlit/secrets.toml.example`. También puedes escribirla en la app; en ese caso se borra del servidor al terminar el trabajo.
+- Si el servidor se reinicia mientras se genera, retoma la misma generación y **no te cobra dos veces**.
+- Opcionalmente escala el resultado a 1080p o 4K.

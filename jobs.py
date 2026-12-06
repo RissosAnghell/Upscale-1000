@@ -25,6 +25,8 @@ import traceback
 JOBS_DIR = os.path.join(tempfile.gettempdir(), "upscaler_jobs")
 KEEP_HOURS = 24
 _lock = threading.RLock()
+# trabajos que esperan a un servidor externo (no usan CPU/GPU local): corren en paralelo
+REMOTE_KINDS = {"genvideo"}
 
 
 def _dir(jid: str) -> str:
@@ -74,6 +76,7 @@ def cleanup() -> None:
 
 def create(kind: str, owner: str, params: dict, input_name: str, input_bytes: bytes) -> str:
     cleanup()
+    w = worker()
     jid = secrets.token_hex(4).upper()  # código corto de 8 caracteres
     os.makedirs(_dir(jid), exist_ok=True)
     ext = os.path.splitext(input_name)[1].lower() or ".bin"
@@ -84,7 +87,7 @@ def create(kind: str, owner: str, params: dict, input_name: str, input_bytes: by
     write_state(jid, id=jid, kind=kind, owner=owner, status="queued", progress=0.0,
                 msg="En cola…", created=time.time(), input=input_name,
                 input_file="input" + ext)
-    worker().q.put(jid)
+    w.submit(jid, kind)
     return jid
 
 
@@ -101,7 +104,8 @@ def queue_position(jid: str) -> int:
     me = read_state(jid)
     if not me:
         return 0
-    queued = [s for j in os.listdir(JOBS_DIR) if (s := read_state(j)) and s.get("status") == "queued"]
+    queued = [s for j in os.listdir(JOBS_DIR) if (s := read_state(j)) and s.get("status") == "queued"
+              and s.get("kind") not in REMOTE_KINDS]
     return sum(1 for s in queued if s.get("created", 0) < me.get("created", 0))
 
 
@@ -129,9 +133,15 @@ class _Worker:
                 write_state(jid, status="queued", progress=0.0, msg="Reanudando tras reinicio…")
                 pend.append(st)
         for st in sorted(pend, key=lambda s: s.get("created", 0)):
-            self.q.put(st["id"])
+            self.submit(st["id"], st.get("kind"))
         self.t = threading.Thread(target=self._loop, daemon=True, name="upscaler-worker")
         self.t.start()
+
+    def submit(self, jid: str, kind: str):
+        if kind in REMOTE_KINDS:
+            threading.Thread(target=self._run, args=(jid,), daemon=True, name=f"remote-{jid}").start()
+        else:
+            self.q.put(jid)
 
     def _loop(self):
         while True:
@@ -144,13 +154,14 @@ class _Worker:
                 self.q.task_done()
 
     def _run(self, jid: str):
-        st = read_state(jid)
-        if not st or st.get("status") != "queued":
-            return
-        if st.get("cancel"):
-            write_state(jid, status="cancelled", msg="Cancelado")
-            return
-        write_state(jid, status="running", started=time.time(), msg="Empezando…")
+        with _lock:  # reserva atómica: un trabajo nunca se ejecuta dos veces a la vez
+            st = read_state(jid)
+            if not st or st.get("status") != "queued":
+                return
+            if st.get("cancel"):
+                write_state(jid, status="cancelled", msg="Cancelado")
+                return
+            write_state(jid, status="running", started=st.get("started") or time.time(), msg="Empezando…")
         with open(job_path(jid, "params.json")) as f:
             params = json.load(f)
 

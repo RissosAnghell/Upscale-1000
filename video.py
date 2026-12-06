@@ -222,3 +222,63 @@ def estimate_mb(size: tuple[int, int], seconds: float, rate_mode: str, crf: int,
     mbps_est = W * H / 1e6 * 4.8 * 2 ** ((18 - crf) / 6)
     mb = mbps_est * seconds / 8
     return f"≈ {mb * 0.5:.0f}–{mb * 1.5:.0f} MB"
+
+
+# --------------------------------------------------------------------------- #
+# Video -> GIF / WebP animado de máxima calidad
+# --------------------------------------------------------------------------- #
+def video_to_gif(src: str, dst: str, info: VideoInfo, start: float, duration: float, fps: float,
+                 width: int, quality: str, dither: str, fmt: str, loop: bool,
+                 sharpen: float = 0.0, progress: ProgressCB = None) -> None:
+    """quality: 'max' = paleta propia de 256 colores en CADA fotograma (lo mejor que
+    permite el formato GIF); 'balanced' = una paleta optimizada para todo el clip
+    (archivo más liviano, sin parpadeo de colores).
+    fmt 'GIF' o 'WebP' (WebP animado: millones de colores, casi sin pérdida)."""
+    exe = ffmpeg_exe()
+    w_out = min(width, info.width) if width else info.width
+    w_out -= w_out % 2
+    pre = [f"fps={fps:g}", f"scale={w_out}:-2:flags=lanczos+accurate_rnd+full_chroma_int"]
+    if sharpen > 0:
+        pre.append(f"unsharp=5:5:{sharpen:.2f}:5:5:0")
+    chain = ",".join(pre)
+    cmd = [exe, "-y", "-hide_banner", "-loglevel", "error"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    cmd += ["-t", f"{duration:.3f}", "-i", src]
+
+    if fmt == "WebP":
+        lossless = "1" if quality == "max" else "0"
+        cmd += ["-vf", chain, "-an", "-c:v", "libwebp_anim", "-lossless", lossless, "-quality", "100" if lossless == "1" else "95",
+                "-compression_level", "4", "-loop", "0" if loop else "1", "-progress", "pipe:1", "-nostats", dst]
+    else:
+        if quality == "max":
+            graph = (f"[0:v]{chain},split[a][b];[a]palettegen=stats_mode=single:max_colors=256[p];"
+                     f"[b][p]paletteuse=new=1:dither={dither}")
+        else:
+            graph = (f"[0:v]{chain},split[a][b];[a]palettegen=stats_mode=diff:max_colors=256[p];"
+                     f"[b][p]paletteuse=dither={dither}:diff_mode=rectangle")
+        cmd += ["-filter_complex", graph, "-an", "-loop", "0" if loop else "-1",
+                "-progress", "pipe:1", "-nostats", dst]
+
+    t0 = time.time()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for line in p.stdout:
+        if line.startswith(("out_time_us=", "out_time_ms=")) and progress:
+            try:
+                t = int(line.split("=")[1]) / 1e6
+            except ValueError:
+                continue
+            frac = min(max(t / max(duration, 0.1), 0), 1)
+            eta = (time.time() - t0) / frac * (1 - frac) if frac > 0.02 else 0
+            progress(0.05 + frac * 0.9, f"Convirtiendo {t:.1f}/{duration:.1f} s · quedan ~{_fmt(eta)}")
+    if p.wait() != 0:
+        raise RuntimeError("FFmpeg falló:\n" + p.stderr.read()[-2000:])
+
+
+def estimate_gif_mb(w: int, h: int, fps: float, seconds: float, fmt: str, quality: str) -> str:
+    px = w * h * fps * seconds
+    if fmt == "WebP":
+        k = (0.1, 0.4) if quality == "max" else (0.03, 0.1)
+        return f"≈ {px * k[0] / 1e6:.0f}–{px * k[1] / 1e6:.0f} MB"
+    k = (0.25, 0.6) if quality == "max" else (0.15, 0.45)
+    return f"≈ {px * k[0] / 1e6:.0f}–{px * k[1] / 1e6:.0f} MB"

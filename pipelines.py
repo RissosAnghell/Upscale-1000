@@ -12,7 +12,11 @@ import threading
 import cv2
 from PIL import Image
 
+import json
+import time
+
 import enhancer as E
+import genvideo as GV
 import gif as G
 import jobs as J
 import video as V
@@ -152,4 +156,79 @@ def run_gif(jid: str, src: str, p: dict, progress) -> dict:
                 mime=mime, W=W, H=H, size=len(blob))
 
 
-RUNNERS = {"foto": run_photo, "video": run_video, "gif": run_gif}
+# --------------------------------------------------------------------------- foto -> video IA
+def _scrub_token(jid: str):
+    path = J.job_path(jid, "params.json")
+    try:
+        with open(path) as f:
+            prm = json.load(f)
+        if prm.pop("token", None) is not None:
+            with open(path, "w") as f:
+                json.dump(prm, f)
+    except Exception:
+        pass
+
+
+def run_genvideo(jid: str, src: str, p: dict, progress) -> dict:
+    token = GV.get_token(p.get("token", ""))
+    if not token:
+        raise RuntimeError("Falta la clave de Replicate.")
+    pid = (J.read_state(jid) or {}).get("pred_id")
+    try:
+        if not pid:  # si el servidor se reinició, NO se crea otro (no se cobra dos veces)
+            progress(0.03, "Preparando foto…")
+            with open(src, "rb") as f:
+                jpg = GV.prepare_image(f.read())
+            progress(0.07, "Subiendo foto a Replicate…")
+            inputs = dict(p.get("inputs", {}))
+            inputs[p["image_key"]] = GV.upload_image(jpg, token)
+            if p.get("prompt"):
+                inputs["prompt"] = p["prompt"]
+            pred = GV.create_prediction(p["slug"], p.get("version"), inputs, token)
+            pid = pred["id"]
+            J.write_state(jid, pred_id=pid, pred_started=time.time())
+        started = (J.read_state(jid) or {}).get("pred_started", time.time())
+        pred = GV.wait(pid, token, progress, started)
+
+        url = GV.output_url(pred.get("output"))
+        if not url:
+            raise RuntimeError(f"El modelo no devolvió un video: {pred.get('output')!r}"[:400])
+        progress(0.88, "Descargando video…")
+        gen = J.job_path(jid, "gen.mp4")
+        GV.download(url, gen)
+        dst = J.job_path(jid, "result.mp4")
+        info = V.probe(gen)
+        W, H = info.width, info.height
+        if p.get("upscale") and V.ffmpeg_exe() and p["upscale"] > max(W, H):
+            W, H = V.target_size(info.width, info.height, p["upscale"])
+            V.classic_video(gen, dst, (W, H), info, 0, 0.5, 0.0, 0.0, False, "H.264", "crf", 14, 0,
+                            "veryfast", None,
+                            lambda f, m: progress(0.9 + 0.09 * f, f"Escalando a {W}×{H}… {m}"))
+            os.remove(gen)
+        else:
+            os.replace(gen, dst)
+        return dict(file="result.mp4", name=f"{_base(p['input_name'])}_ia_{W}x{H}.mp4", ext="mp4",
+                    mime="video/mp4", W=W, H=H, size=os.path.getsize(dst), slug=p["slug"],
+                    prompt=p.get("prompt", ""))
+    except J.Cancelled:
+        if pid:
+            GV.cancel_prediction(pid, token)
+        raise
+    finally:
+        _scrub_token(jid)  # la clave no se queda guardada en disco
+
+
+# --------------------------------------------------------------------------- video -> gif
+def run_vgif(jid: str, src: str, p: dict, progress) -> dict:
+    info = V.probe(src)
+    ext = "webp" if p["fmt"] == "WebP" else "gif"
+    dst = J.job_path(jid, "result." + ext)
+    V.video_to_gif(src, dst, info, p["start"], p["duration"], p["fps"], p["width"], p["quality"],
+                   p["dither"], p["fmt"], p["loop"], p["sharpen"], progress)
+    with Image.open(dst) as im:
+        W, H = im.size
+    return dict(file="result." + ext, name=f"{_base(p['input_name'])}_{W}px.{ext}", ext=ext,
+                mime=f"image/{ext}", W=W, H=H, size=os.path.getsize(dst))
+
+
+RUNNERS = {"foto": run_photo, "video": run_video, "gif": run_gif, "genvideo": run_genvideo, "vgif": run_vgif}
