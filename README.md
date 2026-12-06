@@ -30,3 +30,21 @@ La primera vez que uses un modelo de IA se descarga solo (64 MB aprox.) a la car
 ## Modelos extra
 
 Puedes copiar cualquier modelo `.pth` o `.safetensors` compatible con spandrel en `models/` y aparecerá en el menú. Algunos ejemplos son 4x-UltraSharp y 4x_NMKD-Siax para fotos, y 4x_foolhardy_Remacri para fotos antiguas.
+
+## Video (pestaña 🎬)
+
+- **Modo clásico**: se procesa todo en FFmpeg (Lanczos, reducción de ruido temporal, nitidez y color). Va casi en tiempo real incluso sin GPU. Opcionalmente puede suavizar el video a 60 fps.
+- **Modo IA**: pasa Real-ESRGAN por cada fotograma. Da mucha más calidad, pero sin GPU es muy lento. Prueba primero con el tramo de 5 s.
+- Conserva el audio y respeta los videos verticales del móvil. Exporta en H.264 o H.265, con CRF o con bitrate fijo (para archivos pesados).
+- En Streamlit Cloud, el archivo `packages.txt` instala FFmpeg automáticamente.
+
+## Velocidad
+
+- Con **modo rápido** activado y el modelo **general v3**, todo va muchas veces más rápido que con x4plus y doble pasada.
+- La mayor diferencia la da una **GPU NVIDIA**: con ella va de 20 a 50 veces más rápido que en CPU.
+
+## GIF (pestaña 🎞️)
+
+- Escala GIF animados de x2 a x4 o hasta 1920 px, con IA, en modo clásico o en modo **Pixel art** (mantiene los bordes nítidos).
+- Respeta la transparencia, la duración de cada fotograma y el bucle. Los fotogramas repetidos se procesan una sola vez.
+- Formatos de salida: GIF (256 colores con difuminado), **WebP animado** (millones de colores, recomendado), APNG sin pérdida o MP4 para redes sociales.
