@@ -1,0 +1,8 @@
+streamlit>=1.36
+numpy
+opencv-python-headless
+Pillow
+tifffile
+torch            # para GPU NVIDIA instala la versión CUDA desde pytorch.org
+spandrel>=0.4
+pillow-heif      # opcional: fotos HEIC de iPhone
